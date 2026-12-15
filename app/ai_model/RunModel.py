@@ -66,15 +66,17 @@ def get_recommendations(mediaPref, level, n, done_list_ref_id_not_filtered,
     # filtering by level
     if level < 3:
         result_df = result_df.loc[df['category'] == level, :]
-    result_df = result_df[~result_df[f'obj_id{mediaPref}'].isin(done_list_ref_idComplete)]
+    completed_ids = done_list_ref_idComplete[['obj_id1', 'obj_id2', 'obj_id3']].to_numpy().ravel()
+    result_df = result_df[~result_df[f'obj_id{mediaPref}'].isin(completed_ids)]
 
     # If len of result_df is less than 5, grab results from level 3
     # If len of result_df is less than 5, increment level by 1 and grab results until level 3
     while len(result_df) < 5 and level < 3:
         level += 1
-        additional_result_df, additional_sim_scores_all = get_recommendations(item_name, mediaPref, level, n,
-                                                                              done_list_ref_idComplete, cosine_sim)
+        additional_result_df, additional_sim_scores_all = get_recommendations(
+            mediaPref, level, n, done_list_ref_id, cosine_sim)
         result_df = pd.concat([result_df, additional_result_df])
+        result_df = result_df[~result_df.index.duplicated(keep='first')]
         sim_scores_all += additional_sim_scores_all
 
     # sort the DataFrame by 'sim_scores' in descending order

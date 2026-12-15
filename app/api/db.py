@@ -1,14 +1,33 @@
-import motor.motor_asyncio
+import asyncio
 import os
+import ssl
 
-# environment variables
-USER = os.getenv('MONGODB_USER')
-PASSWORD = os.getenv('MONGODB_PASS')
+import pymysql
 
-# mongodb database URI
-DATABASE_URI = "mongodb://localhost:27017"
 
-client = motor.motor_asyncio.AsyncIOMotorClient(DATABASE_URI)
+def _fetch_all(query, parameters):
+    tls = None
+    if os.getenv("MARIADB_SSL_CA"):
+        tls = ssl.create_default_context(cafile=os.environ["MARIADB_SSL_CA"])
 
-# database collections
-db_XAPI = client["learninglocker_v2"]
+    with pymysql.connect(
+        host=os.getenv("MARIADB_HOST", "localhost"),
+        port=int(os.getenv("MARIADB_PORT", "3306")),
+        user=os.environ["MARIADB_USER"],
+        password=os.environ["MARIADB_PASSWORD"],
+        database=os.getenv("MARIADB_DATABASE", "elecomLRS"),
+        charset="utf8mb4",
+        autocommit=True,
+        connect_timeout=5,
+        read_timeout=15,
+        write_timeout=15,
+        init_command="SET time_zone = '+00:00'",
+        ssl=tls,
+    ) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(query, parameters)
+            return cursor.fetchall()
+
+
+async def fetch_all(query, parameters):
+    return await asyncio.to_thread(_fetch_all, query, parameters)

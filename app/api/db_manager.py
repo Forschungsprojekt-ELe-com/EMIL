@@ -1,117 +1,59 @@
-from api.db import db_XAPI
-from urllib.parse import urlparse, parse_qs
+import os
 import re
+from urllib.parse import parse_qs, urlsplit
+
+from api.db import fetch_all
 
 
-# get XAPI statement using query
+async def _get_object_ids(user_id, verb=None):
+    query = """
+        SELECT JSON_UNQUOTE(JSON_EXTRACT(payload, '$.object.id'))
+        FROM xapi_statement
+        WHERE is_voided = 0
+          AND BINARY JSON_UNQUOTE(JSON_EXTRACT(payload, '$.actor.account.name')) = BINARY %s
+          AND BINARY JSON_UNQUOTE(JSON_EXTRACT(payload, '$.actor.account.homePage')) = BINARY %s
+    """
+    parameters = [
+        user_id,
+        os.getenv("LRS_ACTOR_HOMEPAGE", "http://myflexnet-dev.qualitus.net"),
+    ]
+    if verb:
+        query += " AND BINARY verb_iri = BINARY %s"
+        parameters.append(verb)
+    query += " ORDER BY COALESCE(`timestamp`, stored), stored, statement_id"
+
+    object_ids = {}
+    for (url,) in await fetch_all(query, tuple(parameters)):
+        values = extract_obj_id(url)
+        if values:
+            try:
+                object_id = int(values[0])
+            except ValueError:
+                continue
+            # Keep each object's latest occurrence in event order.
+            object_ids.pop(object_id, None)
+            object_ids[object_id] = None
+    return list(object_ids)
+
+
 async def get_done_MLE(user_id):
-    condition_de_complete = {"statement.verb.display.de-DE": "completed"}
-    condition_en_complete = {"statement.verb.display.en-US": "completed"}
-    condition_user_id = {"statement.actor.account.name": re.compile(f"^{user_id}@")}
-    query = {
-        '$and': [
-            {
-                '$or': [condition_de_complete, condition_en_complete]
-            },
-            condition_user_id
-        ]
-    }
-    filter_keys = {"_id": 0, "statement.object.id": 1}
-
-    done_MLE = []
-    result = db_XAPI["statements"].find(query, filter_keys)
-    async for document in result:
-        obj_id = extract_obj_id(document["statement"]["object"]["id"])
-        done_MLE.append(int(obj_id[0]))
-    return done_MLE
+    return await _get_object_ids(user_id, "http://adlnet.gov/expapi/verbs/completed")
 
 
-# Method to check if user has interaction with any MLE
 async def check_user(user_id):
-    # Condition
-    condition_user_id = {"statement.actor.account.name": re.compile(f"^{user_id}@")}
-    # Filter result
-    filter_keys = {"_id": 0, "statement.object.id": 1}
-
-    attempted_MLE = []
-    result = db_XAPI["statements"].find(condition_user_id, filter_keys)
-    async for document in result:
-        obj_id = extract_obj_id(document["statement"]["object"]["id"])
-        attempted_MLE.append(int(obj_id[0]))
-    return attempted_MLE
-
-
-async def get_preference(user_id, test_obj_id):
-    DESCRIPTION = ["Lernformat", "Vorwissen"]
-
-    combined_preference = []
-
-    submit_time = await get_submit_time(user_id, test_obj_id)
-
-    for desc in DESCRIPTION:
-        # Conditions
-        condition_user_id = {"statement.actor.account.name": re.compile(f"^{user_id}@")}
-        condition_en_answered = {"statement.verb.display.en-US": "interacted"}
-        condition_de_answered = {"statement.verb.display.de-DE": "interacted"}
-        condition_test_obj = {"statement.object.id": re.compile(f"{test_obj_id}$")}
-        condition_question_description = {"statement.object.definition.name.de-DE": re.compile(f".*{desc}.*")}
-        condition_submit_time = {"timestamp": {"$lt": submit_time}}
-
-        query = {
-            '$and': [
-                {
-                    '$or': [condition_en_answered, condition_de_answered]
-                },
-                condition_user_id,  condition_test_obj, condition_question_description, condition_submit_time
-            ]
-        }
-
-        # Filter result
-        filter_keys = {"_id": 0, "statement.result.response": 1}
-
-        preference = []
-
-        result = db_XAPI["statements"].find(query, filter_keys)
-        async for document in result:
-            obj_id = document["statement"]["result"]["response"]
-            preference.append(int(obj_id[0]))
-        if preference:
-            combined_preference.append(preference[-1])
-    return combined_preference
-
-
-# Get the latest submit time
-async def get_submit_time(user_id, test_obj_id):
-    # Condition
-    condition_user_id = {"statement.actor.account.name": re.compile(f"^{user_id}@")}
-    condition_en_answered = {"statement.verb.display.en-US": "answered"}
-    condition_de_answered = {"statement.verb.display.de-DE": "answered"}
-    condition_test_obj = {"statement.object.id": re.compile(f"{test_obj_id}$")}
-
-    query = {
-        '$and': [
-            {
-                '$or': [condition_en_answered, condition_de_answered]
-            },
-            condition_user_id, condition_test_obj
-        ]
-    }
-
-    # Filter result
-    filter_keys = {"_id": 0, "timestamp": 1}
-
-    submit_time = ["2023-10-26T12:29:41.000000+02:00"]
-
-    result = db_XAPI["statements"].find(query, filter_keys)
-    async for document in result:
-        datetime = document["timestamp"]
-        submit_time.append(datetime)
-        print("submit time", submit_time)
-    return submit_time[-1]
+    return await _get_object_ids(user_id)
 
 
 def extract_obj_id(url):
-    parsed_url = urlparse(url)
-    query_params = parse_qs(parsed_url.query)
-    obj_id = query_params.get('obj_id_lrs')
-    return obj_id
+    if not isinstance(url, str):
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    # New ILIAS links append parameters to the path without a question mark.
+    query = parsed.query or parsed.path.partition("&")[2]
+    values = parse_qs(query).get("obj_id_lrs")
+    if values and re.fullmatch(r"[0-9]+", values[0]):
+        return values
+    return None

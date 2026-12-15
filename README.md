@@ -5,22 +5,13 @@ Entscheidungsmodul Ilias (Emil)
 project files for Emil backend system
 
 ## Installation
-Firstly, install required build tools for python
-```
-sudo apt update
-sudo apt install -y wget build-essential libssl-dev zlib1g-dev \
-libbz2-dev libreadline-dev libsqlite3-dev
-```
-Then, install python 3.8.12
-```
-wget https://www.python.org/ftp/python/3.8.12/Python-3.8.12.tgz
-tar -xvf Python-3.8.12.tgz
-```
-
-Finally, downlaod the project files to your server and install required dependencies.
+Use Python 3.9 or later and install the dependencies:
 ```
 pip install -r app/requirements.txt
 ```
+
+EMIL reads MariaDB directly. Configure the database environment variables in app/.env before
+starting the service. Because the value of Lernformat and Vorwissen is not provided in the test data, the default value will be applied.
 
 ## Usage
 go to the app folder
